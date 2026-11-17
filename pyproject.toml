@@ -8,6 +8,7 @@ license = {text = "MIT"}
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+mcp = ["mcp>=2.3"]   # only for examples/mcp_outbox_server.py
 
 [build-system]
 requires = ["setuptools>=68"]
