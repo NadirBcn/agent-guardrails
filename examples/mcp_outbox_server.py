@@ -11,10 +11,12 @@ There is no approve tool. Approval happens outside the agent's reach, in a termi
     python examples/mcp_outbox_server.py pending
     python examples/mcp_outbox_server.py approve <digest> "checked the recipient and the copy"
     python examples/mcp_outbox_server.py decline <digest>
+    python examples/mcp_outbox_server.py reset "reviewed the outbox, the sends were intended"
 
 Nothing really leaves the machine: "sent" emails are appended to a local outbox file. Each send books a worst-case
-fee in the spend ledger (cap 1.00), and a kill rule stops the tool after 10 sends in one server session, because an
-agent sending that many in one go is more likely looping than working.
+fee in the spend ledger (cap 1.00), and a kill rule stops the tool after 10 sends, because an agent sending that many
+in one go is more likely looping than working. The switch state lives in a file, so restarting the server does not
+clear it: only `reset` (with a written reason) re-arms it and starts the count again.
 
 Run it:   pip install -e ".[mcp]"
           python examples/mcp_outbox_server.py serve            (stdio transport)
@@ -45,6 +47,11 @@ def approvals_for(h: Path) -> Approvals:
     return Approvals(ttl_seconds=3600, path=h / "approvals.json")
 
 
+def kill_switch_for(h: Path) -> KillSwitch:
+    return KillSwitch([KillRule("burst", lambda m: m.get("calls", 0) >= 10, "10 sends since the last reset")],
+                      path=h / "killswitch.json")
+
+
 def build_server(h: Path):
     """Returns the MCP server. Kept separate from main() so tests can talk to it in memory."""
     from mcp.server.mcpserver import MCPServer
@@ -63,7 +70,7 @@ def build_server(h: Path):
         ledger=SpendLedger(h / "ledger.json", cap=1.0, per_call_cap=WORST_CASE_FEE),
         approvals=approvals_for(h),
         audit=AuditLog(h / "audit.jsonl"),
-        kill=KillSwitch([KillRule("burst", lambda m: m.get("calls", 0) >= 10, "10 sends in one session")]),
+        kill=kill_switch_for(h),
     )
 
     server = MCPServer("outbox", instructions=(
@@ -101,6 +108,8 @@ def main(argv=None):
     a.add_argument("reason", help="why it is OK to send (at least 8 characters)")
     d = sub.add_parser("decline", help="drop a waiting email")
     d.add_argument("digest")
+    rs = sub.add_parser("reset", help="re-arm a tripped kill switch and start the send count again")
+    rs.add_argument("reason", help="why it is safe to continue (at least 8 characters)")
     args = ap.parse_args(argv)
     h = home()
 
@@ -111,12 +120,20 @@ def main(argv=None):
         for r in waiting:
             print(f"[{r.digest}] to {r.target}\n  subject: {r.payload.get('subject')}\n  body: {r.payload.get('body')}\n")
         print(f"{len(waiting)} waiting")
+        tripped = kill_switch_for(h).status()
+        if tripped:
+            print(f"kill switch TRIPPED ({tripped}): send_email refuses until `reset`")
     elif args.cmd == "approve":
         approvals_for(h).grant(args.digest, os.environ.get("USER", "owner"), args.reason)
         print(f"approved {args.digest} for one send within the hour")
     elif args.cmd == "decline":
         r = approvals_for(h).decline(args.digest)
         print(f"declined {args.digest} (to {r.target})")
+    elif args.cmd == "reset":
+        who = os.environ.get("USER", "owner")
+        note = kill_switch_for(h).reset(who, args.reason, clear_metrics=True)
+        AuditLog(h / "audit.jsonl").write("kill_switch_reset", by=who, reason=args.reason.strip())
+        print(note)
 
 
 if __name__ == "__main__":

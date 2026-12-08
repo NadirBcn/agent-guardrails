@@ -59,3 +59,25 @@ def test_cli_lists_and_approves(tmp_path, monkeypatch, capsys):
         ex.main(["approve", r.digest, "ok"])                       # a reason is required
     ex.main(["approve", r.digest, "copy checked, fine to send"])
     assert ex.approvals_for(tmp_path).waiting() == []
+
+
+def test_tripped_kill_switch_survives_a_server_restart(tmp_path, monkeypatch, capsys):
+    ex.kill_switch_for(tmp_path).record(calls=10)                # an earlier server session hit the burst rule
+    email = {"to": "ana@example.com", "subject": "Hello", "body": "Hi Ana."}
+
+    def send_from_a_fresh_server() -> str:
+        async def run():
+            async with Client(ex.build_server(tmp_path)) as client:
+                return text(await client.call_tool("send_email", email))
+        return anyio.run(run)
+
+    assert send_from_a_fresh_server().startswith("Not sent. Stopped by a guardrail: burst")
+    monkeypatch.setenv("GUARDRAILS_HOME", str(tmp_path))
+    ex.main(["pending"])
+    assert "kill switch TRIPPED" in capsys.readouterr().out
+    with pytest.raises(ValueError):
+        ex.main(["reset", "ok"])                                 # a reason is required
+    ex.main(["reset", "outbox reviewed, the sends were intended"])
+    assert send_from_a_fresh_server().startswith("Not sent. Waiting for a person")   # back to the approval gate
+    events = [r["event"] for r in ex.AuditLog(tmp_path / "audit.jsonl").records()]
+    assert "kill_switch_reset" in events
