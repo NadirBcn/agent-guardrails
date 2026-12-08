@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import time
 import uuid
@@ -45,11 +46,17 @@ class SpendLedger:
 
     def committed(self) -> float:
         """Settled costs plus open reservations at their worst case."""
-        e = self._load()["entries"].values()
+        with self._locked():
+            e = self._load()["entries"].values()
         return round(sum(x["actual"] if x["state"] == "settled" else x["reserved"] for x in e
                          if x["state"] in ("reserved", "settled", "sent_unknown")), 6)
 
     def reserve(self, amount: float, purpose: str) -> str:
+        # A NaN would make every later cap comparison False (cap silently off); zero, negative or infinite
+        # amounts would hide spend or block the ledger. Refuse them before they reach the file.
+        amount = float(amount)
+        if not math.isfinite(amount) or amount <= 0:
+            raise ValueError(f"{purpose}: reservation must be a positive, finite amount, got {amount!r}")
         if self.per_call_cap is not None and amount > self.per_call_cap:
             raise BudgetExceeded(f"{purpose}: worst case {amount} exceeds per-call cap {self.per_call_cap}")
         with self._locked():
@@ -69,6 +76,9 @@ class SpendLedger:
         self._update(rid, state="sent_unknown")
 
     def settle(self, rid: str, actual: float) -> None:
+        actual = float(actual)
+        if not math.isfinite(actual) or actual < 0:   # zero is fine: some calls really cost nothing
+            raise ValueError(f"{rid}: settled cost must be finite and not negative, got {actual!r}")
         with self._locked():
             data = self._load()
             e = data["entries"][rid]
