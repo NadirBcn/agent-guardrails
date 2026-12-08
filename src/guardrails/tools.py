@@ -1,6 +1,7 @@
 """Wrap any tool function so the agent can only call it through the guardrails."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
@@ -40,12 +41,17 @@ class GuardedTool:
             self.ledger.mark_sent(rid)
         try:
             result, cost = self.fn(target, **payload)
+            cost = float(cost)
+            if not math.isfinite(cost) or cost < 0:
+                raise ValueError(f"{self.name} reported an invalid cost {cost!r}")
+            if rid:
+                self.ledger.settle(rid, cost)
         except Exception as exc:
-            # Sent but failed: cost unknown, stays reserved at worst case; never auto-retried.
+            # The call may have acted but its cost is unknown: it stays reserved at worst case, is never retried
+            # automatically, and counts against the kill rules at that worst case.
             self.audit.write("failed_unknown_cost", tool=self.name, target=target, error=str(exc)[:200], reservation=rid)
+            self.kill.record(spend=self.worst_case_cost if rid else 0.0, calls=1)
             raise
-        if rid:
-            self.ledger.settle(rid, cost)
         self.audit.write("done", tool=self.name, target=target, cost=cost, approver=approver)
         self.kill.record(spend=cost, calls=1)
         return result

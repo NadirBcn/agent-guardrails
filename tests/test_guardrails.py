@@ -78,6 +78,21 @@ def test_crash_after_send_keeps_worst_case_reserved(kit):
         kit[0].release(rid)                                            # sent calls cannot be released
 
 
+def test_bad_cost_after_acting_is_audited_held_and_counted(kit):
+    def acted_then_reported_nan(target, body):
+        return "posted", float("nan")                                  # it acted, but the cost is garbage
+    tool = make(kit, fn=acted_then_reported_nan, risk=Risk.SPEND, worst=3.0)
+    for _ in range(3):
+        with pytest.raises(ValueError):
+            tool("api", body="x")
+    ledger, _, audit, kill = kit
+    assert ledger.committed() == 9.0                                   # each call held at worst case
+    assert [r["event"] for r in audit.records()] == ["failed_unknown_cost"] * 3
+    assert kill.metrics == {"spend": 9.0, "calls": 3}
+    with pytest.raises(Tripped):                                       # spend >= 7: the kill rule still fires
+        tool("api", body="x")
+
+
 def test_kill_switch_trips_and_needs_a_reasoned_reset(kit):
     tool = make(kit, risk=Risk.SPEND, worst=2.0)
     for _ in range(5):
