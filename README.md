@@ -13,8 +13,8 @@ campaigns. Four pieces, each with tests:
 `GuardedTool` wires them together: wrap any tool function, declare its risk (`READ`, `SPEND`, `EXTERNAL`) and its
 worst-case cost, and the agent can only reach it through the checks.
 
-This is a clean reference version of patterns I run in production on a self-hosted agent that operates ad accounts, a
-store and outbound email. The demo uses a fake ad platform; nothing here talks to a real API.
+Reference implementation of approval, spend-cap, and kill-switch patterns for tool-using LLM agents. The demo uses a
+fake ad platform; nothing here talks to a real API.
 
 ## Demo
 
