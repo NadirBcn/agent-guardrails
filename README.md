@@ -8,7 +8,7 @@ campaigns. Four pieces, each with tests:
 | `Approvals` | An external action runs only with an approval for that **exact** action, target and payload. Approvals expire and are consumed on first use, so "approve this email" does not approve an edited email or a second send. Optional file storage lets a person approve from a separate process the agent cannot reach. |
 | `SpendLedger` | **Reserve-then-settle.** The worst-case cost is booked before a paid call and settled to the real cost after. A crash between the two leaves the reservation in place, so failures can never let spend escape the cap. A call that was sent but has an unknown cost cannot be released or blindly retried. |
 | `KillSwitch` | Stop rules written before launch ("35 euros spent with zero sales"). Once tripped, every guarded tool refuses until a human resets it with a written reason. Optional file storage keeps a tripped switch tripped across restarts. |
-| `AuditLog` | Append-only, hash-chained JSONL. `verify()` detects any edited or deleted line. |
+| `AuditLog` | Append-only, hash-chained JSONL, locked on every write. `verify()` catches a line that was edited, inserted or deleted without rebuilding the rest of the chain. Someone who can rewrite the whole file could rebuild it or cut off the newest lines, so keep a recent hash where the agent cannot write and pass it as `verify(head=...)`: rebuilding or cutting the chain at or before that line then fails too. |
 
 `GuardedTool` wires them together: wrap any tool function, declare its risk (`READ`, `SPEND`, `EXTERNAL`) and its
 worst-case cost, and the agent can only reach it through the checks.
@@ -45,7 +45,8 @@ python examples/mcp_outbox_server.py approve <id> "checked the recipient and the
 
 The server and the approver share one approvals file (`Approvals(path=...)`), locked on every read and write. An
 approval covers one send; the same email again, or an edited one, goes back in the queue. A kill rule stops the tool
-after 10 sends. Its state is kept in a file too (`KillSwitch(path=...)`), so restarting the server does not clear it;
+after 10 sends (checked after each send, so parallel calls can each overshoot by one; the ledger cap is the hard
+limit). Its state is kept in a file too (`KillSwitch(path=...)`), so restarting the server does not clear it;
 only `python examples/mcp_outbox_server.py reset "<reason>"` does. Nothing really leaves the machine: sends land in a
 local outbox file. `tests/test_mcp_outbox.py` drives the server through a real MCP client session.
 

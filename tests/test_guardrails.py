@@ -114,3 +114,19 @@ def test_audit_log_is_tamper_evident(kit, tmp_path):
     lines = audit.path.read_text().splitlines()
     audit.path.write_text(lines[0].replace('"x": 1', '"x": 9') + "\n" + lines[1] + "\n")
     assert not audit.verify()
+
+
+def test_audit_head_catches_truncated_or_rebuilt_chains(tmp_path):
+    log = AuditLog(tmp_path / "audit.jsonl")
+    for i in range(3):
+        log.write("event", i=i)
+    head = log.records()[-1]["hash"]                                   # kept where the agent cannot write
+    assert log.verify(head=head)
+    lines = log.path.read_text().splitlines()
+    log.path.write_text("\n".join(lines[:2]) + "\n")                   # newest line cut off
+    assert log.verify() and not log.verify(head=head)
+    forged = AuditLog(tmp_path / "forged.jsonl")                       # whole chain rebuilt with an edit
+    for i in (0, 99, 2):
+        forged.write("event", i=i)
+    forged.path.replace(log.path)
+    assert log.verify() and not log.verify(head=head)

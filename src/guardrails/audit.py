@@ -34,11 +34,15 @@ class AuditLog:
     def records(self) -> list[dict]:
         return [json.loads(l) for l in self.path.read_text().splitlines() if l.strip()]
 
-    def verify(self) -> bool:
-        prev = "genesis"
+    def verify(self, head: str | None = None) -> bool:
+        """True if every line chains onto the one before. Without `head` this catches local edits but not someone
+        who rebuilds the chain or cuts off its end; pass a hash you kept where the agent cannot write, and the chain
+        must also still contain it."""
+        prev, seen = "genesis", set()
         for rec in self.records():
             body = {k: v for k, v in rec.items() if k != "hash"}
             if rec["prev"] != prev or hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16] != rec["hash"]:
                 return False
             prev = rec["hash"]
-        return True
+            seen.add(prev)
+        return head is None or head in seen
